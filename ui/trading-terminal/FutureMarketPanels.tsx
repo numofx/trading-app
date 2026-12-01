@@ -903,7 +903,7 @@ function useFutureOrderActions({
   /** The series' onchain book, from GET /book-depth; null until it has been read. */
   bookMarket: { book: string; marketId: number } | null;
   /** The account's resting book orders by Open Orders key, and a re-read after a place or cancel. */
-  bookOrders: { refs: Map<string, BookOrderRef>; reload: () => void };
+  bookOrders: { drop: (key: string) => void; refs: Map<string, BookOrderRef>; reload: () => void };
   /** Onchain custody: when its account is in front, takes go through the custodian, signed by the trading key. */
   custody: ReturnType<typeof useCustodianTrading> & { inFront: boolean };
   market: FutureMarket | null;
@@ -1001,7 +1001,10 @@ function useFutureOrderActions({
     const ref = bookOrders.refs.get(nonce);
     if (ref !== undefined) {
       try {
-        await cancelRestingOrder(custody, ref, orderStatus, bookOrders.reload);
+        await cancelRestingOrder(custody, ref, orderStatus, () => {
+          bookOrders.drop(nonce);
+          bookOrders.reload();
+        });
       } finally {
         setCancellingNonce(null);
       }

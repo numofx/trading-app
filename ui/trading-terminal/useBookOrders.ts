@@ -49,7 +49,13 @@ export function useBookOrders(subaccountId: string | null, symbol: string, walle
   const [orders, setOrders] = useState<SpotOpenOrder[]>([]);
   const [refs, setRefs] = useState<Map<string, BookOrderRef>>(new Map());
   const [tick, setTick] = useState(0);
+  // Cancels that landed but that the indexer (about 20 blocks behind) may still list as open: hidden until it does not
+  const [cancelled, setCancelled] = useState<ReadonlySet<string>>(new Set());
   const reload = useCallback(() => setTick((n) => n + 1), []);
+  /** A cancel landed on chain: the row goes now, not when the indexer catches up. */
+  const drop = useCallback((key: string) => {
+    setCancelled((current) => new Set(current).add(key));
+  }, []);
 
   useEffect(() => {
     if (subaccountId === null || wallet === null) {
@@ -57,7 +63,7 @@ export function useBookOrders(subaccountId: string | null, symbol: string, walle
       setRefs(new Map());
       return;
     }
-    let cancelled = false;
+    let stopped = false;
     const read = async () => {
       try {
         const query = new URLSearchParams({ subaccount_id: subaccountId, symbol });
@@ -66,7 +72,14 @@ export function useBookOrders(subaccountId: string | null, symbol: string, walle
           return;
         }
         const rows = ((await response.json()) as { orders?: BookOrderRow[] }).orders ?? [];
-        if (!cancelled) {
+        if (!stopped) {
+          const listed = new Set(rows.map((row) => `${BOOK_ORDER_KEY_PREFIX}${row.order_id}`));
+          // forget a cancel once the indexer no longer lists the order
+          setCancelled((current) =>
+            [...current].every((key) => listed.has(key))
+              ? current
+              : new Set([...current].filter((key) => listed.has(key)))
+          );
           setOrders(rows.map((row) => toOpenOrder(row, wallet)));
           setRefs(
             new Map(
@@ -84,10 +97,15 @@ export function useBookOrders(subaccountId: string | null, symbol: string, walle
     void read();
     const timer = window.setInterval(() => void read(), REFRESH_MS);
     return () => {
-      cancelled = true;
+      stopped = true;
       window.clearInterval(timer);
     };
   }, [subaccountId, symbol, wallet, tick]);
 
-  return { orders, refs, reload };
+  return {
+    drop,
+    orders: orders.filter((order) => !cancelled.has(order.nonce)),
+    refs,
+    reload,
+  };
 }

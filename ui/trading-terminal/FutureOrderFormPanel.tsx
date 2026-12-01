@@ -690,7 +690,9 @@ function buildFutureConfirmation(inputs: {
         ),
       },
       {
-        label: "Position after",
+        // a resting limit moves the position only as it fills
+        label:
+          inputs.orderType === "Limit" && inputs.canRest ? "Position if filled" : "Position after",
         value: formatPositionChange(inputs.position, estimate.after, state.sizeSymbol),
       },
       ...(inputs.reducing ? [{ label: "Reduce only", value: "Yes" }] : []),
