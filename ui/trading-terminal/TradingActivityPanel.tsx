@@ -134,7 +134,7 @@ export function TradingActivityPanel({
          * wrapper scrolls, as a fallback for viewports narrower than the content.
          */}
         <div className="grid gap-x-3" style={{ gridTemplateColumns }}>
-          <div className="col-span-full grid grid-cols-subgrid border-panel-border border-b px-1 pb-2 text-[12px] text-panel-text-muted">
+          <div className="col-span-full grid grid-cols-subgrid border-panel-border border-b px-1 pb-2 font-medium text-[12px] text-panel-text-muted">
             {activityView.columns.map((column, columnIndex) => (
               <span
                 className={cn(
@@ -152,7 +152,7 @@ export function TradingActivityPanel({
             <div className="col-span-full grid grid-cols-subgrid overflow-hidden">
               {rows.map((row, rowIndex) => (
                 <div
-                  className="col-span-full grid min-h-9 grid-cols-subgrid items-center border-panel-border border-b p-1 text-[12px] last:border-b-0"
+                  className="col-span-full grid min-h-9 grid-cols-subgrid items-center border-panel-border border-b p-1 font-medium text-[12px] last:border-b-0"
                   key={`${row.cells[0]}-${rowIndex}`}
                 >
                   {row.cells.map((cell, cellIndex) => (

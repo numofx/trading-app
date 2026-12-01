@@ -670,6 +670,7 @@ function useFutureBook(market: FutureMarket | null, symbol: string, candleInterv
 /**
  * Puts a take's outcome on the ticket's status line and in analytics, and re-reads the account at the block after a
  * fill so the position shows at once. A refusal says nothing was traded; an unconfirmed outcome says to check.
+ * True when the take filled.
  */
 async function reportTakeOutcome(
   outcome: BookTakeOutcome,
@@ -679,12 +680,12 @@ async function reportTakeOutcome(
 ) {
   if (outcome.kind === "rejected" || outcome.kind === "reverted") {
     posthog.capture("order_rejected", { ...event, error_message: outcome.reason });
-    orderStatus.settle(outcome.reason);
-    return;
+    orderStatus.fail(`Not filled: ${outcome.reason}`);
+    return false;
   }
   if (outcome.kind === "unknown") {
-    orderStatus.settle(outcome.reason);
-    return;
+    orderStatus.fail(outcome.reason);
+    return false;
   }
   posthog.capture("order_filled", { ...event, tx_hash: outcome.txHash, venue: "onchain_book" });
   orderStatus.settle(
@@ -693,6 +694,7 @@ async function reportTakeOutcome(
       : "Submitted to the onchain book; waiting for the receipt."
   );
   onAccountChanged(outcome.kind === "filled" ? outcome.blockNumber + 1n : await blockAfterLatest());
+  return outcome.kind === "filled";
 }
 
 /**
@@ -848,26 +850,27 @@ function useFutureOrderActions({
    * `options.awaitingSignature` replaces the line shown while the wallet signs, and
    * `options.eventOrderType` the order type the analytics events carry (a Close is a market order).
    * A take fills whole or not at all, in its own transaction: there is no resting order to follow.
+   * Resolves true when it filled, so the ticket can clear.
    */
   async function submit(
     request: FutureOrderRequest,
     options: { awaitingSignature?: string; eventOrderType?: string } = {}
-  ) {
+  ): Promise<boolean> {
     if (market === null || wallet === null) {
-      return;
+      return false;
     }
     if (subaccountId === null) {
       onNeedsAccount();
-      return;
+      return false;
     }
     if (bookMarket === null) {
       orderStatus.announce("Reading the onchain book; try again in a moment.");
-      return;
+      return false;
     }
     const resolved = resolveFutureOrderPrice(request, market, touch);
     if ("error" in resolved) {
-      orderStatus.announce(resolved.error);
-      return;
+      orderStatus.fail(resolved.error);
+      return false;
     }
     const uiSide = futureOrderUiSide(request.side);
     const event = futureOrderEvent(request, market, resolved.price, touch, options.eventOrderType);
@@ -883,7 +886,7 @@ function useFutureOrderActions({
         units: request.units,
       };
       if (!(await prepareCustodyTake(custody, subaccountId, orderStatus))) {
-        return;
+        return false;
       }
       const outcome = custody.inFront
         ? await custody.take(take)
@@ -897,15 +900,15 @@ function useFutureOrderActions({
             subaccountId,
             wallet,
           });
-      await reportTakeOutcome(outcome, event, orderStatus, onAccountChanged);
+      const filled = await reportTakeOutcome(outcome, event, orderStatus, onAccountChanged);
       router.refresh();
+      return filled;
     } catch (error) {
       posthog.captureException(error, {
         properties: { market_id: market.symbol.toLowerCase(), order_side: request.side },
       });
-      orderStatus.settle(
-        error instanceof Error ? error.message : "Futures order submission failed"
-      );
+      orderStatus.fail(error instanceof Error ? error.message : "Futures order submission failed");
+      return false;
     } finally {
       setIsSubmitting(false);
     }
@@ -1201,6 +1204,7 @@ export function FutureMarketPanels({
               isPreparingAccount={account.isLoading || (isSignedIn && !walletsReady)}
               isSubmitting={actions.isSubmitting}
               lastAction={orderStatus.isFilled ? null : orderStatus.status}
+              lastActionIsError={orderStatus.isError}
               nowMs={nowMs}
               onConnect={login}
               onDepositRequest={() => transfer.openDeposit("USDC")}

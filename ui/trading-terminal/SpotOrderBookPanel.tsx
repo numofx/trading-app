@@ -119,7 +119,7 @@ function BookLevelRow({
   const width = `${Math.min(100, (row.total / maxTotal) * 100)}%`;
 
   return (
-    <div className="relative mx-3 my-px grid grid-cols-3 px-2 py-1 font-mono text-[12px] tabular-nums transition-colors hover:bg-input-hover">
+    <div className="relative mx-3 my-px grid grid-cols-3 px-2 py-1 font-medium font-mono text-[12px] tabular-nums transition-colors hover:bg-input-hover">
       {/* The bar grows from the totals edge, under the figures it measures. */}
       <div
         aria-hidden
@@ -279,7 +279,7 @@ function BookLadder({
        * resting side and only then to the last trade. The arrow beside it is the last trade's
        * direction, which is the one thing here that says which way the market last moved.
        */}
-      <div className="mx-3 my-1.5 flex items-center justify-between gap-3 bg-input-bg px-3 py-2 font-mono text-[12px] tabular-nums">
+      <div className="mx-3 my-1.5 flex items-center justify-between gap-3 bg-input-bg px-3 py-2 font-medium font-mono text-[12px] tabular-nums">
         <span
           className={cn(
             "flex shrink-0 items-center gap-1 font-semibold text-[14px]",
@@ -292,7 +292,7 @@ function BookLadder({
           {direction === "up" ? <ArrowUp aria-label="Price rose" className="size-3.5" /> : null}
           {direction === "down" ? <ArrowDown aria-label="Price fell" className="size-3.5" /> : null}
         </span>
-        <span className="flex min-w-0 flex-col items-end text-[11px] text-spread-percent leading-tight">
+        <span className="flex min-w-0 flex-col items-end font-medium text-[11px] text-spread-percent leading-tight">
           <span className="truncate">
             spread{spread === null ? " —" : ` ${formatPrice(spread, maxDecimals)}`}
           </span>
@@ -393,7 +393,7 @@ function TradeTape({ priceDecimals, trades }: { priceDecimals: number; trades: T
       {trades.map((trade) => (
         <div
           className={cn(
-            "grid px-2 py-1 font-mono text-[12px] tabular-nums transition-colors",
+            "grid px-2 py-1 font-medium font-mono text-[12px] tabular-nums transition-colors",
             TAPE_COLUMNS,
             // Hover deepens the side's tint rather than replacing it with the neutral one.
             trade.side === "buy" ? "bg-bid-bg hover:bg-bid-depth" : "bg-ask-bg hover:bg-ask-depth"
@@ -468,7 +468,7 @@ export function SpotOrderBookPanel({
 
       <div
         className={cn(
-          "grid whitespace-nowrap px-5 pt-1 pb-2 text-[11px] text-panel-text-muted",
+          "grid whitespace-nowrap px-5 pt-1 pb-2 font-medium text-[11px] text-panel-text-muted",
           isBook ? "grid-cols-3" : TAPE_COLUMNS
         )}
       >

@@ -374,8 +374,8 @@ function describePriceProblem(inputs: {
 }
 
 /**
- * A market order is a limit that rests: what the book does not hold inside the slippage stays on
- * the book instead of filling, which the trader should know before signing. Null when it all fills.
+ * A market order fills in full or not at all: when the book does not hold the size inside the
+ * slippage, nothing trades, which the trader should know before signing. Null when it all fills.
  */
 function describeDepthShortfall(inputs: {
   asks: OrderBookLevel[];
@@ -402,7 +402,7 @@ function describeDepthShortfall(inputs: {
     return null;
   }
   const symbol = state.sizeSymbol;
-  return `The book fills ${SIZE.format(fillable)} ${symbol} within ${SIZE.format(inputs.maxSlippage * 100)}% slippage; the other ${SIZE.format(size - fillable)} ${symbol} would rest as a limit order.`;
+  return `The book fills ${SIZE.format(fillable)} ${symbol} within ${SIZE.format(inputs.maxSlippage * 100)}% slippage; the order fills in full or not at all, so it would not fill. Lower the size or raise the slippage.`;
 }
 
 /**
@@ -666,6 +666,10 @@ function buildFutureConfirmation(inputs: {
   const verb = side === "long" ? "long" : "short";
   return {
     confirmLabel: `Confirm ${verb}`,
+    description:
+      inputs.orderType === "Limit"
+        ? "Fills in full now at your limit or better, or not at all. Nothing rests on the book."
+        : "Fills in full now, or not at all.",
     directionLabel: side === "long" ? "Long" : "Short",
     orderSide: futureOrderUiSide(side),
     sizeLabel: `${SIZE.format(estimate.size)} ${state.sizeSymbol}`,
@@ -693,6 +697,34 @@ function buildFutureConfirmation(inputs: {
       ...(inputs.reducing ? [{ label: "Reduce only", value: "Yes" }] : []),
     ],
   };
+}
+
+/** The line under the button: a failure first (nothing traded), else what blocks the order, then the rest. */
+function ticketStatusText(inputs: {
+  block: string | null;
+  depthNote: string | null;
+  lastAction: string | null;
+  lastActionIsError: boolean;
+  priceError: string | null;
+}) {
+  if (inputs.lastActionIsError) {
+    return inputs.lastAction;
+  }
+  return inputs.block ?? inputs.lastAction ?? inputs.priceError ?? inputs.depthNote;
+}
+
+/** A failure reads as an error and stays until the form is edited; anything else is a muted note. */
+function TicketStatus({ error, text }: { error: boolean; text: string | null }) {
+  if (text === null) {
+    return null;
+  }
+  return error ? (
+    <p className="text-[12px] text-sell leading-snug" role="alert">
+      {text}
+    </p>
+  ) : (
+    <p className="text-[11px] text-panel-text-muted leading-snug">{text}</p>
+  );
 }
 
 type ButtonState = { enabled: boolean; label: string; tone: "buy" | "sell" | "neutral" };
@@ -794,6 +826,7 @@ export function FutureOrderFormPanel({
   isPreparingAccount,
   isSubmitting,
   lastAction,
+  lastActionIsError = false,
   nowMs,
   onConnect,
   onDepositRequest,
@@ -817,11 +850,14 @@ export function FutureOrderFormPanel({
   isPreparingAccount: boolean;
   isSubmitting: boolean;
   lastAction: string | null;
+  /** `lastAction` is a failure: nothing traded. Shown first, as an error. */
+  lastActionIsError?: boolean;
   nowMs: number;
   onConnect: () => void;
   onDepositRequest: () => void;
   onEdit: () => void;
-  onSubmit?: (request: FutureOrderRequest) => void;
+  /** Resolves true when the order filled: the ticket then clears its size and limit price. */
+  onSubmit?: (request: FutureOrderRequest) => Promise<boolean>;
   /** The price a market order fills near, in the series' terms: the touch, else the mark. */
   referencePrice: number | null;
   state: FutureState | null;
@@ -925,7 +961,12 @@ export function FutureOrderFormPanel({
 
   function handleConfirm() {
     if (pending !== null && onSubmit !== undefined) {
-      onSubmit(pending);
+      void onSubmit(pending).then((filled) => {
+        if (filled) {
+          fields.setSize(0);
+          setLimitPrice("");
+        }
+      });
     }
     setPending(null);
   }
@@ -947,8 +988,13 @@ export function FutureOrderFormPanel({
   // A typed limit outside the band is said under the field, as it is typed; the status line keeps
   // what is not about the limit.
   const limitError = orderType === "Limit" ? shownPriceError : null;
-  const statusText =
-    block ?? lastAction ?? (limitError === null ? shownPriceError : null) ?? depthNote;
+  const statusText = ticketStatusText({
+    block,
+    depthNote,
+    lastAction,
+    lastActionIsError,
+    priceError: limitError === null ? shownPriceError : null,
+  });
 
   return (
     <OrderFormShell
@@ -978,9 +1024,7 @@ export function FutureOrderFormPanel({
             />
           )}
 
-          {statusText === null ? null : (
-            <p className="text-[11px] text-panel-text-muted leading-snug">{statusText}</p>
-          )}
+          <TicketStatus error={lastActionIsError} text={statusText} />
         </>
       }
       summary={

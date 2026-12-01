@@ -611,6 +611,11 @@ const USD_CELL = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 2,
   minimumFractionDigits: 2,
 });
+/** A USDC balance to its own six decimals: a small trade's fee is a fraction of a cent. */
+const USDC_CELL = new Intl.NumberFormat("en-US", {
+  maximumFractionDigits: 6,
+  minimumFractionDigits: 2,
+});
 const CONTRACTS_CELL = new Intl.NumberFormat("en-US", { maximumFractionDigits: 3 });
 const SIZE_CELL = new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 });
 
@@ -720,9 +725,9 @@ export function buildFutureBalancesView(
     rows: [
       withIcon("USDC", [
         "USDC",
-        USD_CELL.format(account.cash),
+        USDC_CELL.format(account.cash),
         "$1.00",
-        `$${USD_CELL.format(account.cash)}`,
+        `$${USDC_CELL.format(account.cash)}`,
       ]),
       ...(state?.terms === "american"
         ? []
