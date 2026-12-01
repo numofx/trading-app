@@ -134,6 +134,26 @@ function getSignedHistoryView(
 }
 
 /**
+ * The matcher's signed fills with the account's book fills, newest first. Book fills need no login, so with any they
+ * show even before one, or when the matcher's history failed; while it loads, it loads.
+ */
+function withBookFills(
+  state: SignedHistoryState<AccountFill>,
+  bookFills: AccountFill[]
+): SignedHistoryState<AccountFill> {
+  if (state.status === "ready") {
+    return {
+      rows: [...state.rows, ...bookFills].sort((a, b) => b.created_at.localeCompare(a.created_at)),
+      status: "ready",
+    };
+  }
+  if (bookFills.length > 0 && state.status !== "loading" && state.status !== "signing") {
+    return { rows: bookFills, status: "ready" };
+  }
+  return state;
+}
+
+/**
  * The Trade History row control: a link to the fill's settling transaction on Basescan, when the venue
  * recorded one. Undefined on any other tab, so no trailing cell is added there. Outside the component
  * for the same complexity budget as the helpers above.
@@ -241,6 +261,7 @@ function filterState<Row extends { market?: string }>(
  * other tab.
  */
 export function useSignedHistoryTabs({
+  bookFills = [],
   bottomTab,
   isSignedIn,
   market,
@@ -249,6 +270,8 @@ export function useSignedHistoryTabs({
   tradeHistoryView = (fills) => buildTradeHistoryActivityView(fills),
   walletAddress,
 }: {
+  /** The account's onchain book fills: public, so they show in Trade History with or without the login. */
+  bookFills?: AccountFill[];
   bottomTab: string;
   isSignedIn: boolean;
   /** The venue's symbol for this terminal's market, as history rows carry it, or a test of it. */
@@ -282,7 +305,7 @@ export function useSignedHistoryTabs({
   });
 
   const orderState = filterState(orderHistory.state, market);
-  const tradeState = filterState(tradeHistory.state, market);
+  const tradeState = withBookFills(filterState(tradeHistory.state, market), bookFills);
 
   // Both signed tabs share one login, so a signature from either prompt unlocks the other.
   const prompt = getSignedHistoryPrompt(

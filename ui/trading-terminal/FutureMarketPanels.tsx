@@ -69,6 +69,7 @@ import { usePublishTerminalHeader } from "@/ui/trading-terminal/TerminalHeaderSl
 import { useTerminalSession } from "@/ui/trading-terminal/TerminalSession";
 import { TradingActivityPanel } from "@/ui/trading-terminal/TradingActivityPanel";
 import { useAccountTransfer } from "@/ui/trading-terminal/useAccountTransfer";
+import { useBookFills } from "@/ui/trading-terminal/useBookFills";
 import { useChartInterval } from "@/ui/trading-terminal/useChartInterval";
 import { useCustodianTrading } from "@/ui/trading-terminal/useCustodianTrading";
 import { useFutureAccount } from "@/ui/trading-terminal/useFutureAccount";
@@ -1024,7 +1025,9 @@ export function FutureMarketPanels({
   const subaccountId = routing.subaccountId;
   const orderStatus = useOrderStatus(positionSignature(futureAccount.account));
 
+  const bookFills = useBookFills(subaccountId, symbol, bottomTab === "trade-history");
   const signedHistory = useSignedHistoryTabs({
+    bookFills,
     bottomTab,
     // No history to sign for before the first deposit opens the account.
     isSignedIn: isSignedIn && subaccountId !== null,
