@@ -784,22 +784,29 @@ function useFutureCustody({
 }
 
 /**
- * Before a take from the custody account: says where it is going, or why it cannot go (this browser has no
- * trading key for the account). True when the take may proceed; always true off custody.
+ * Before a take from the custody account: says where it is going. When this browser has no trading key for the
+ * account (an account opened or traded elsewhere, e.g. swap.numofx.com's Lock, signed by the wallet), sets one up
+ * first: one wallet signature, relayed, then the take goes ahead. True when the take may proceed; always true off
+ * custody.
  */
-function announceCustodyTake(
-  custody: { inFront: boolean; ready: boolean },
+async function prepareCustodyTake(
+  custody: { inFront: boolean; ready: boolean; setUp: (usdc: bigint) => Promise<unknown> },
   subaccountId: string,
   orderStatus: ReturnType<typeof useOrderStatus>
-): boolean {
+): Promise<boolean> {
   if (!custody.inFront) {
     return true;
   }
   if (!custody.ready) {
     orderStatus.announce(
-      `This browser has no trading key for account #${subaccountId}: press Enable trading under the ticket.`
+      `Enabling trading for account #${subaccountId} in this browser: approve the signature in your wallet`
     );
-    return false;
+    if ((await custody.setUp(0n)) === null) {
+      orderStatus.announce(
+        `Trading was not enabled for account #${subaccountId}, so nothing was sent. Try again, or press Enable on the account line below the ticket.`
+      );
+      return false;
+    }
   }
   orderStatus.announce(`Submitting to the onchain book from account #${subaccountId}`);
   return true;
@@ -875,7 +882,7 @@ function useFutureOrderActions({
         side: uiSide,
         units: request.units,
       };
-      if (!announceCustodyTake(custody, subaccountId, orderStatus)) {
+      if (!(await prepareCustodyTake(custody, subaccountId, orderStatus))) {
         return;
       }
       const outcome = custody.inFront

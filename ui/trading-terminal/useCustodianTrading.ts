@@ -158,7 +158,9 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
     side: "buy" | "sell";
     units: number;
   }): Promise<BookTakeOutcome> {
-    if (accountId === null || key === null) {
+    // the key from storage when state has not caught up: a take right after setUp (which saves it synchronously)
+    const signer = key ?? (wallet === null ? null : loadTradingKey(wallet.address));
+    if (accountId === null || signer === null) {
       return { kind: "rejected", reason: "Set up onchain custody first" };
     }
     const order = buildCustodianTake({
@@ -173,7 +175,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
       takerFeeBps: args.market.takerFeeBps ?? 0,
       units: args.units,
     });
-    const signature = await privateKeyToAccount(key.privateKey).signTypedData(order.typedData);
+    const signature = await privateKeyToAccount(signer.privateKey).signTypedData(order.typedData);
     const outcome = await postCustodian(order.body(signature));
     switch (outcome.kind) {
       case "done":
