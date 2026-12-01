@@ -22,6 +22,7 @@ import {
 } from "@/lib/custodian";
 import type { BookOrderType } from "@/lib/custodian-orders";
 import {
+  BOOK_MARKETS_ABI,
   buildCustodianCancelOrder,
   buildCustodianPlaceOrder,
   SUB_ID_ALLOWANCE_ABI,
@@ -258,9 +259,15 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
         ],
         functionName,
       });
-    const [positive, negative] = await Promise.all([
+    const [positive, negative, bookMarket] = await Promise.all([
       read("positiveSubIdAllowance"),
       read("negativeSubIdAllowance"),
+      client.readContract({
+        abi: BOOK_MARKETS_ABI,
+        address: args.book as `0x${string}`,
+        args: [BigInt(args.marketId)],
+        functionName: "markets",
+      }),
     ]);
     const order = buildCustodianPlaceOrder({
       accountId,
@@ -276,6 +283,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
       reduceOnly: args.reduceOnly,
       subId,
       takerFeeBps: args.market.takerFeeBps ?? 0,
+      tickSize: bookMarket[6],
       units: args.units,
       unspent: { negative, positive },
     });

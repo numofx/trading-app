@@ -186,6 +186,7 @@ async function main() {
       reduceOnly: false,
       subId: SUB_ID,
       takerFeeBps: 15,
+      tickSize: 10_000_000_000n,
       unspent: u,
       ...over,
     });
@@ -311,6 +312,7 @@ async function main() {
     reduceOnly: false,
     subId: SUB_ID,
     takerFeeBps: 15,
+    tickSize: 10_000_000_000n,
     units: 20,
     unspent: { negative: 0n, positive: 0n },
   });

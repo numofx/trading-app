@@ -74,6 +74,23 @@ const PLACE_ORDER = [
   },
 ] as const;
 
+/** OnchainBook.markets(id): word 6 is the tick, the step every PlaceOrder price must be a multiple of. */
+export const BOOK_MARKETS_ABI = parseAbi([
+  "function markets(uint256 marketId) view returns (address future, address engine, uint96 subId, uint64 expiry, uint64 lastTradeTime, address adapter, uint256 tickSize, uint256 lotSize, uint256 takerFeeRate, uint32 takeMaxAge, uint32 maxTtl, uint16 maxMakers, bool enabled)",
+]);
+
+/**
+ * A price on the book's tick, never worse than asked: a buy's limit rounds down, a sell's up. A take accepts any
+ * limit, but placeOrder reverts OB_InvalidOrder off the tick.
+ */
+export function onTick(price: bigint, tickSize: bigint, isBuy: boolean): bigint {
+  if (tickSize <= 0n) {
+    return price;
+  }
+  const down = (price / tickSize) * tickSize;
+  return isBuy || down === price ? down : down + tickSize;
+}
+
 /** What SubAccounts still lets the book move on the account's series, unspent: the resting orders' cover. */
 export const SUB_ID_ALLOWANCE_ABI = parseAbi([
   "function positiveSubIdAllowance(uint256 accountId, address owner, address asset, uint256 subId, address spender) view returns (uint256)",
@@ -155,6 +172,7 @@ export function buildCustodianPlaceOrder({
   reduceOnly,
   subId,
   takerFeeBps,
+  tickSize,
   unspent,
   units,
 }: {
@@ -172,6 +190,8 @@ export function buildCustodianPlaceOrder({
   reduceOnly: boolean;
   subId: string;
   takerFeeBps: number;
+  /** The market's tick (BOOK_MARKETS_ABI), 18 dp: the price is put on it, never worse than asked. */
+  tickSize: bigint;
   /** The book's unspent allowance on the series now (SUB_ID_ALLOWANCE_ABI), both sides. */
   unspent: { positive: bigint; negative: bigint };
   units: number;
@@ -180,7 +200,7 @@ export function buildCustodianPlaceOrder({
     throw new Error("Enter a size of at least one unit.");
   }
   const amount = BigInt(units) * amountScale;
-  const wad = toWad(price);
+  const wad = onTick(toWad(price), tickSize, isBuy);
   if (wad <= 0n) {
     throw new Error("Enter a price above zero.");
   }
