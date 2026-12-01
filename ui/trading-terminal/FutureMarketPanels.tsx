@@ -25,6 +25,7 @@ import {
 } from "@/lib/book-take-submission";
 import type { ChartInterval } from "@/lib/chart-interval";
 import { CHART_INTERVALS } from "@/lib/chart-interval";
+import { BookOrderType } from "@/lib/custodian-orders";
 import { custodyRouting } from "@/lib/custody-routing";
 import {
   buildFutureBalancesView,
@@ -51,7 +52,7 @@ import { FOOTER_LINKS } from "@/lib/spot-terminal-config";
 import type { DepositCurrency } from "@/lib/subaccount-deposit.types";
 import { getUsdcCngnManagerAddress } from "@/lib/subaccount-deposit-config";
 import { get24hStats } from "@/lib/ticker-stats";
-import type { ActivityTab, ActivityView, TradePrint } from "@/lib/trading.types";
+import type { ActivityTab, ActivityView, SpotOpenOrder, TradePrint } from "@/lib/trading.types";
 import { CustodyPanel } from "@/ui/trading-terminal/CustodyPanel";
 import { useCustodyTransfer } from "@/ui/trading-terminal/CustodyTransferDialog";
 import type { FutureOrderRequest } from "@/ui/trading-terminal/FutureOrderFormPanel";
@@ -70,6 +71,8 @@ import { useTerminalSession } from "@/ui/trading-terminal/TerminalSession";
 import { TradingActivityPanel } from "@/ui/trading-terminal/TradingActivityPanel";
 import { useAccountTransfer } from "@/ui/trading-terminal/useAccountTransfer";
 import { useBookFills } from "@/ui/trading-terminal/useBookFills";
+import type { BookOrderRef } from "@/ui/trading-terminal/useBookOrders";
+import { useBookOrders } from "@/ui/trading-terminal/useBookOrders";
 import { useChartInterval } from "@/ui/trading-terminal/useChartInterval";
 import { useCustodianTrading } from "@/ui/trading-terminal/useCustodianTrading";
 import { useFutureAccount } from "@/ui/trading-terminal/useFutureAccount";
@@ -499,6 +502,19 @@ function buildRowAction(inputs: {
   };
 }
 
+/** The matcher's resting orders and the account's on the onchain book, as one Open Orders list, and the wallet's. */
+function withBookOrders(
+  market: FutureMarket | null,
+  bookOrders: SpotOpenOrder[],
+  walletAddress: string | null
+) {
+  const openOrders = [...(market?.openOrders ?? []), ...bookOrders];
+  return {
+    marketWithOrders: market === null ? null : { ...market, openOrders },
+    ownedOpenOrders: getOwnedOpenOrders(openOrders, walletAddress),
+  };
+}
+
 /** What a fill changes on the account: its position in the series. */
 function positionSignature(account: FutureAccount | null) {
   return account === null ? "" : account.positionUnits.toString();
@@ -677,7 +693,9 @@ async function reportTakeOutcome(
   outcome: BookTakeOutcome,
   event: Record<string, unknown>,
   orderStatus: ReturnType<typeof useOrderStatus>,
-  onAccountChanged: (minBlock: bigint | null) => void
+  onAccountChanged: (minBlock: bigint | null) => void,
+  /** A Limit from custody: what crossed filled and the rest rests, so "filled" would overstate it. */
+  resting = false
 ) {
   if (outcome.kind === "rejected" || outcome.kind === "reverted") {
     posthog.capture("order_rejected", { ...event, error_message: outcome.reason });
@@ -691,7 +709,7 @@ async function reportTakeOutcome(
   posthog.capture("order_filled", { ...event, tx_hash: outcome.txHash, venue: "onchain_book" });
   orderStatus.settle(
     outcome.kind === "filled"
-      ? "Filled on the onchain book."
+      ? restingCopy(resting)
       : "Submitted to the onchain book; waiting for the receipt."
   );
   onAccountChanged(outcome.kind === "filled" ? outcome.blockNumber + 1n : await blockAfterLatest());
@@ -815,6 +833,56 @@ async function prepareCustodyTake(
   return true;
 }
 
+function restingCopy(resting: boolean) {
+  return resting
+    ? "Placed on the onchain book: what crossed filled, the rest rests."
+    : "Filled on the onchain book.";
+}
+
+/**
+ * Sends one order. From custody every order goes through `act`: a Limit (`resting`) rests what does not fill, a
+ * Market fills whole or not at all; a custodian take would wipe the grant the account's resting orders fill on. From
+ * a Matching account it is a take signed by the wallet, which fills whole or not at all.
+ */
+function sendFutureOrder(inputs: {
+  awaitingSignature: string;
+  custody: ReturnType<typeof useCustodianTrading> & { inFront: boolean };
+  orderStatus: ReturnType<typeof useOrderStatus>;
+  resting: boolean;
+  subaccountId: string;
+  take: Parameters<ReturnType<typeof useCustodianTrading>["take"]>[0];
+  wallet: ConnectedWallet;
+}): Promise<BookTakeOutcome> {
+  if (inputs.custody.inFront) {
+    return inputs.custody.place({
+      ...inputs.take,
+      orderType: inputs.resting ? BookOrderType.Limit : BookOrderType.FillOrKill,
+    });
+  }
+  return signAndPostBookTake({
+    ...inputs.take,
+    subaccountId: inputs.subaccountId,
+    wallet: inputs.wallet,
+    onAwaitingSignature: () => inputs.orderStatus.announce(inputs.awaitingSignature),
+  });
+}
+
+/** Cancels a resting book order through custody and says how it went on the ticket. */
+async function cancelRestingOrder(
+  custody: ReturnType<typeof useCustodianTrading>,
+  ref: BookOrderRef,
+  orderStatus: ReturnType<typeof useOrderStatus>,
+  onCancelled: () => void
+) {
+  const outcome = await custody.cancelBookOrder(ref);
+  if (outcome.kind === "filled") {
+    orderStatus.settle("Order cancelled.");
+    onCancelled();
+    return;
+  }
+  orderStatus.fail("reason" in outcome ? outcome.reason : "Cancel submitted; not confirmed yet.");
+}
+
 /**
  * Placing and cancelling future orders: each signs with the wallet, posts to the venue and reports
  * the outcome on the ticket's status line. Without a trading account, placing opens the deposit
@@ -822,6 +890,7 @@ async function prepareCustodyTake(
  */
 function useFutureOrderActions({
   bookMarket,
+  bookOrders,
   custody,
   market,
   onAccountChanged,
@@ -833,6 +902,8 @@ function useFutureOrderActions({
 }: {
   /** The series' onchain book, from GET /book-depth; null until it has been read. */
   bookMarket: { book: string; marketId: number } | null;
+  /** The account's resting book orders by Open Orders key, and a re-read after a place or cancel. */
+  bookOrders: { refs: Map<string, BookOrderRef>; reload: () => void };
   /** Onchain custody: when its account is in front, takes go through the custodian, signed by the trading key. */
   custody: ReturnType<typeof useCustodianTrading> & { inFront: boolean };
   market: FutureMarket | null;
@@ -889,19 +960,26 @@ function useFutureOrderActions({
       if (!(await prepareCustodyTake(custody, subaccountId, orderStatus))) {
         return false;
       }
-      const outcome = custody.inFront
-        ? await custody.take(take)
-        : await signAndPostBookTake({
-            ...take,
-            onAwaitingSignature: () =>
-              orderStatus.announce(
-                options.awaitingSignature ??
-                  `Awaiting wallet signature for account #${subaccountId}`
-              ),
-            subaccountId,
-            wallet,
-          });
-      const filled = await reportTakeOutcome(outcome, event, orderStatus, onAccountChanged);
+      const resting = custody.inFront && request.orderType === "Limit";
+      const outcome = await sendFutureOrder({
+        awaitingSignature:
+          options.awaitingSignature ?? `Awaiting wallet signature for account #${subaccountId}`,
+        custody,
+        orderStatus,
+        resting,
+        subaccountId,
+        take,
+        wallet,
+      });
+      const filled = await reportTakeOutcome(
+        outcome,
+        event,
+        orderStatus,
+        onAccountChanged,
+        resting
+      );
+      // an order may rest, or fill against (and so shrink) one of the account's own
+      bookOrders.reload();
       router.refresh();
       return filled;
     } catch (error) {
@@ -920,6 +998,15 @@ function useFutureOrderActions({
       return;
     }
     setCancellingNonce(nonce);
+    const ref = bookOrders.refs.get(nonce);
+    if (ref !== undefined) {
+      try {
+        await cancelRestingOrder(custody, ref, orderStatus, bookOrders.reload);
+      } finally {
+        setCancellingNonce(null);
+      }
+      return;
+    }
     try {
       const response = await signAndPostCancel(wallet, nonce, ownerAddress);
       orderStatus.settle(response.ok ? "Order cancelled." : `Cancel failed (${response.status})`);
@@ -1039,12 +1126,15 @@ export function FutureMarketPanels({
   });
 
   const { book, price, stats } = useFutureBook(market, symbol, candleInterval);
-  const ownedOpenOrders = getOwnedOpenOrders(
-    market?.openOrders ?? [],
+  const bookOrders = useBookOrders(subaccountId, symbol, primaryWallet?.address ?? null);
+  const { marketWithOrders, ownedOpenOrders } = withBookOrders(
+    market,
+    bookOrders.orders,
     primaryWallet?.address ?? null
   );
   const actions = useFutureOrderActions({
     bookMarket: book.bookMarket,
+    bookOrders,
     custody,
     market,
     onAccountChanged: (minBlock) => futureAccount.refresh(minBlock),
@@ -1127,7 +1217,7 @@ export function FutureMarketPanels({
             activityView={buildActivityView({
               account: futureAccount.account,
               bottomTab,
-              market,
+              market: marketWithOrders,
               signedHistoryView: signedHistory.view,
               symbol,
               walletAddress: primaryWallet?.address ?? null,
@@ -1200,6 +1290,7 @@ export function FutureMarketPanels({
               bestAsk={book.bestAsk}
               bestBid={book.bestBid}
               bids={book.bids}
+              canRest={custody.inFront}
               hasAccount={subaccountId !== null}
               hasWallet={primaryWallet !== null}
               isAccepted={orderStatus.isAccepted}

@@ -20,8 +20,19 @@ import {
   postCustodian,
   saveTradingKey,
 } from "@/lib/custodian";
+import type { BookOrderType } from "@/lib/custodian-orders";
+import {
+  buildCustodianCancelOrder,
+  buildCustodianPlaceOrder,
+  SUB_ID_ALLOWANCE_ABI,
+} from "@/lib/custodian-orders";
 import type { FutureMarket } from "@/lib/future-market.types";
-import { getUsdcTokenAddress, getWrappedUsdcAssetAddress } from "@/lib/subaccount-deposit-config";
+import {
+  getCustodianAddress,
+  getSubaccountsAddress,
+  getUsdcTokenAddress,
+  getWrappedUsdcAssetAddress,
+} from "@/lib/subaccount-deposit-config";
 
 const PERMIT_NONCES_ABI = parseAbi(["function nonces(address owner) view returns (uint256)"]);
 
@@ -193,6 +204,110 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
     }
   }
 
+  /** The trading key from state, or from storage when state has not caught up (right after setUp). */
+  function signer() {
+    return key ?? (wallet === null ? null : loadTradingKey(wallet.address));
+  }
+
+  /** A relayed act's outcome in the book-take shape the terminal reports: `done` is landed, not necessarily filled. */
+  function asTakeOutcome(outcome: CustodianOutcome, reverted: string): BookTakeOutcome {
+    switch (outcome.kind) {
+      case "done":
+        return { blockNumber: outcome.blockNumber, kind: "filled", txHash: outcome.txHash };
+      case "pending":
+        return { kind: "pending", txHash: outcome.txHash };
+      case "reverted":
+        return { kind: "reverted", reason: reverted, txHash: outcome.txHash };
+      default:
+        return outcome;
+    }
+  }
+
+  /**
+   * An order on the onchain book through `act`, signed by the trading key: a Limit takes what crosses and rests the
+   * rest; a FillOrKill takes it all or nothing. It grants the book what is still unspent on the series plus its own
+   * size, so resting orders keep their cover (a take through the custodian would wipe it).
+   */
+  async function place(args: {
+    book: string;
+    market: FutureMarket;
+    marketId: number;
+    orderType: BookOrderType;
+    price: string;
+    reduceOnly: boolean;
+    side: "buy" | "sell";
+    units: number;
+  }): Promise<BookTakeOutcome> {
+    const tradingKey = signer();
+    const custodian = getCustodianAddress();
+    if (accountId === null || tradingKey === null || custodian === null) {
+      return { kind: "rejected", reason: "Set up onchain custody first" };
+    }
+    const { assetAddress, cashAddress, subId } = args.market.stack;
+    const client = createBasePublicClient();
+    const read = (functionName: "positiveSubIdAllowance" | "negativeSubIdAllowance") =>
+      client.readContract({
+        abi: SUB_ID_ALLOWANCE_ABI,
+        address: getSubaccountsAddress(),
+        args: [
+          BigInt(accountId),
+          custodian,
+          assetAddress,
+          BigInt(subId),
+          args.book as `0x${string}`,
+        ],
+        functionName,
+      });
+    const [positive, negative] = await Promise.all([
+      read("positiveSubIdAllowance"),
+      read("negativeSubIdAllowance"),
+    ]);
+    const order = buildCustodianPlaceOrder({
+      accountId,
+      amountScale: args.market.state.amountScale,
+      book: args.book,
+      cash: cashAddress,
+      contractSize: BigInt(Math.round(args.market.state.contractSize)),
+      future: assetAddress,
+      isBuy: args.side === "buy",
+      marketId: args.marketId,
+      orderType: args.orderType,
+      price: args.price,
+      reduceOnly: args.reduceOnly,
+      subId,
+      takerFeeBps: args.market.takerFeeBps ?? 0,
+      units: args.units,
+      unspent: { negative, positive },
+    });
+    const signature = await privateKeyToAccount(tradingKey.privateKey).signTypedData(
+      order.typedData
+    );
+    return asTakeOutcome(
+      await postCustodian(order.body(signature)),
+      "The order reverted on chain. Nothing was traded."
+    );
+  }
+
+  /** Cancels one resting order on the book, signed by the trading key. */
+  async function cancelBookOrder(args: {
+    book: string;
+    marketId: number;
+    orderId: string;
+  }): Promise<BookTakeOutcome> {
+    const tradingKey = signer();
+    if (accountId === null || tradingKey === null) {
+      return { kind: "rejected", reason: "Set up onchain custody first" };
+    }
+    const cancel = buildCustodianCancelOrder({ accountId, ...args });
+    const signature = await privateKeyToAccount(tradingKey.privateKey).signTypedData(
+      cancel.typedData
+    );
+    return asTakeOutcome(
+      await postCustodian(cancel.body(signature)),
+      "The cancel reverted on chain."
+    );
+  }
+
   /** USDC (6 dp) back to the wallet, signed by the wallet. */
   function withdraw(usdc: bigint) {
     if (wallet === null || accountId === null) {
@@ -234,10 +349,12 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
   return {
     accountId,
     busy,
+    cancelBookOrder,
     enabled,
     exit,
     lastError,
     hasKey: key !== null,
+    place,
     ready: enabled && accountId !== null && key !== null,
     refresh,
     setUp,

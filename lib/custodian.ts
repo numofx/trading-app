@@ -432,16 +432,24 @@ const CUSTODIAN_REVERT_COPY: Record<string, string> = {
   BC_BadSignature:
     "The signature was not accepted. If you trade with a trading key, set it up again",
   BC_Expired: "The request expired before it could be submitted",
+  BC_GrantPersisted: "A resting order holds this grant. Reload and try again",
   BC_NonceUsed: "This request was already submitted",
   BC_NotAllowed: "This book or asset is not available through onchain custody",
   BC_NotHeld: "This account is not held in onchain custody",
   BC_NotReducing: "A reduce-only order needs an open position on the other side",
   BC_Paused: "Trading through onchain custody is paused. Withdrawals and exits still work",
   BC_PermitFailed: "The deposit permit was not accepted",
+  BC_TooManyGrants: "Too many resting-order grants on this account. Cancel some orders first",
   OB_BelowMinFill: "Not enough liquidity on the book at your price for the whole size",
   OB_FeeTooHigh: "The fee would exceed the bound you signed",
+  OB_InsufficientMargin: "Not enough free margin to rest this order",
+  OB_InvalidOrder: "The order is below the book's minimum size or off its price tick",
   OB_MarketDisabled: "Trading on this series is paused",
+  OB_NotReducing: "A reduce-only order needs an open position on the other side",
+  OB_OrdersDisabled: "Resting orders are not open on this series",
+  OB_TooManyOrders: "The book is full on this series. Try again later",
   OB_TradingClosed: "Trading on this series has stopped",
+  OB_WouldTake: "A post-only order would have traded at once",
 };
 
 const UNKNOWN_CUSTODIAN_OUTCOME =

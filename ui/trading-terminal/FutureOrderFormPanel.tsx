@@ -658,6 +658,8 @@ function buildFutureConfirmation(inputs: {
   orderType: FutureOrderType;
   position: number;
   reducing: boolean;
+  /** A Limit rests what does not fill on the onchain book (custody accounts); otherwise it fills whole or not at all. */
+  canRest: boolean;
   side: FutureSide;
   state: FutureState;
   takerFeeBps: number | null;
@@ -666,10 +668,7 @@ function buildFutureConfirmation(inputs: {
   const verb = side === "long" ? "long" : "short";
   return {
     confirmLabel: `Confirm ${verb}`,
-    description:
-      inputs.orderType === "Limit"
-        ? "Fills in full now at your limit or better, or not at all. Nothing rests on the book."
-        : "Fills in full now, or not at all.",
+    description: confirmDescription(inputs.orderType, inputs.canRest),
     directionLabel: side === "long" ? "Long" : "Short",
     orderSide: futureOrderUiSide(side),
     sizeLabel: `${SIZE.format(estimate.size)} ${state.sizeSymbol}`,
@@ -725,6 +724,16 @@ function TicketStatus({ error, text }: { error: boolean; text: string | null }) 
   ) : (
     <p className="text-[11px] text-panel-text-muted leading-snug">{text}</p>
   );
+}
+
+/** What the order does on the book, said before it is signed. */
+function confirmDescription(orderType: FutureOrderType, canRest: boolean) {
+  if (orderType !== "Limit") {
+    return "Fills in full now, or not at all.";
+  }
+  return canRest
+    ? "Fills what it can at your limit or better now. The rest rests on the book until it fills or you cancel it."
+    : "Fills in full now at your limit or better, or not at all. Nothing rests on the book.";
 }
 
 type ButtonState = { enabled: boolean; label: string; tone: "buy" | "sell" | "neutral" };
@@ -819,6 +828,7 @@ export function FutureOrderFormPanel({
   bestAsk,
   bestBid,
   bids,
+  canRest = false,
   hasAccount,
   hasWallet,
   isAccepted,
@@ -842,6 +852,8 @@ export function FutureOrderFormPanel({
   bestAsk: number | null;
   bestBid: number | null;
   bids: OrderBookLevel[];
+  /** A Limit rests what does not fill (onchain custody); otherwise every order fills whole or not at all. */
+  canRest?: boolean;
   /** The wallet has its trading account under the MarginEngine. */
   hasAccount: boolean;
   hasWallet: boolean;
@@ -979,6 +991,7 @@ export function FutureOrderFormPanel({
           expectedPrice,
           orderType,
           position,
+          canRest,
           reducing: reduce.reducing,
           side,
           state,
