@@ -36,6 +36,10 @@ export function CustodyPanel({
   let status: string | null = null;
   if (heldBackBy !== null) {
     status = `Matching #${heldBackBy} in use`;
+  } else if (custody.discoveryStatus === "loading") {
+    status = "Checking account";
+  } else if (custody.discoveryStatus === "unavailable") {
+    status = "Account lookup unavailable";
   } else if (hasAccount) {
     label = `Account #${custody.accountId}`;
   } else {
@@ -47,6 +51,16 @@ export function CustodyPanel({
         <span className="font-semibold text-[13px] text-panel-text-active">{label}</span>
         <span className="flex items-center gap-2">
           {status === null ? null : <span className="text-panel-text-muted">{status}</span>}
+          {custody.discoveryStatus === "unavailable" ? (
+            <button
+              className={BUTTON_CLASSES}
+              disabled={busy}
+              onClick={() => void custody.refresh()}
+              type="button"
+            >
+              Retry
+            </button>
+          ) : null}
           {hasAccount && !custody.hasKey && heldBackBy === null ? (
             <button
               className={BUTTON_CLASSES}

@@ -36,6 +36,9 @@ import {
 } from "@/lib/subaccount-deposit-config";
 
 const PERMIT_NONCES_ABI = parseAbi(["function nonces(address owner) view returns (uint256)"]);
+type AccountDiscovery = "loading" | "confirmed-empty" | "known-account" | "unavailable";
+const ACCOUNT_LOOKUP_ERROR =
+  "Could not check your onchain accounts. Retry the account lookup shortly.";
 
 /**
  * Trading from onchain custody (BookCustodian), behind NEXT_PUBLIC_CUSTODIAN_ENABLED. The wallet's newest custodian
@@ -46,6 +49,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
   const enabled = isCustodianEnabled();
   const address = wallet?.address ?? null;
   const [accountId, setAccountId] = useState<string | null>(null);
+  const [discoveryStatus, setDiscoveryStatus] = useState<AccountDiscovery>("loading");
   const [key, setKey] = useState<StoredTradingKey | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -53,12 +57,22 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
   const refresh = useCallback(async () => {
     if (!enabled || address === null) {
       setAccountId(null);
+      setDiscoveryStatus("loading");
       setKey(null);
       return;
     }
-    const accounts = await fetchCustodianAccounts(address).catch(() => []);
-    setAccountId(accounts[0] ?? null);
-    setKey(loadTradingKey(address));
+    setDiscoveryStatus("loading");
+    try {
+      const accounts = await fetchCustodianAccounts(address);
+      setAccountId(accounts[0] ?? null);
+      setDiscoveryStatus(accounts.length === 0 ? "confirmed-empty" : "known-account");
+      setKey(loadTradingKey(address));
+      setLastError(null);
+    } catch {
+      setAccountId(null);
+      setDiscoveryStatus("unavailable");
+      setLastError(ACCOUNT_LOOKUP_ERROR);
+    }
   }, [address, enabled]);
 
   useEffect(() => {
@@ -95,6 +109,39 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
     );
   }
 
+  async function accountForSetup(walletAddress: string): Promise<string> {
+    if (discoveryStatus === "loading" || discoveryStatus === "unavailable") {
+      throw new Error(ACCOUNT_LOOKUP_ERROR);
+    }
+    let id = accountId;
+    if (id === null) {
+      // A confirmed-empty result can age while the wallet signs or another app opens an account.
+      let accounts: string[];
+      try {
+        accounts = await fetchCustodianAccounts(walletAddress);
+      } catch {
+        setDiscoveryStatus("unavailable");
+        throw new Error(ACCOUNT_LOOKUP_ERROR);
+      }
+      id = accounts[0] ?? null;
+    }
+    if (id === null) {
+      const opened = settled(
+        await postCustodian({ call: "open_account", wallet: walletAddress }),
+        "Opening the account"
+      );
+      id = opened.accountId ?? null;
+      if (id === null) {
+        throw new Error("The account was opened but its id was not returned; reload to find it");
+      }
+    }
+    if (accountId !== id) {
+      setAccountId(id);
+    }
+    setDiscoveryStatus("known-account");
+    return id;
+  }
+
   /**
    * Opens a custodian account if the wallet has none, deposits `usdc` (6 dp) with a USDC permit, and sets a fresh
    * trading key: three wallet signatures at most, no gas. Safe to run again: each step is skipped when done.
@@ -106,18 +153,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
     }
     return step(usdc > 0n ? "Depositing" : "Setting up onchain custody", async () => {
       let blockNumber: bigint | null = null;
-      let id = accountId;
-      if (id === null) {
-        const opened = settled(
-          await postCustodian({ call: "open_account", wallet: wallet.address }),
-          "Opening the account"
-        );
-        id = opened.accountId ?? null;
-        if (id === null) {
-          throw new Error("The account was opened but its id was not returned; reload to find it");
-        }
-        setAccountId(id);
-      }
+      const id = await accountForSetup(wallet.address);
       const client = await walletClientFor(wallet);
       if (usdc > 0n) {
         const usdcToken = getUsdcTokenAddress();
@@ -349,7 +385,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
         ...e.typedData,
       });
       const done = settled(await postCustodian(e.body(signature)), "The exit");
-      setAccountId(null);
+      await refresh();
       return done;
     });
   }
@@ -358,6 +394,7 @@ export function useCustodianTrading(wallet: ConnectedWallet | null) {
     accountId,
     busy,
     cancelBookOrder,
+    discoveryStatus,
     enabled,
     exit,
     lastError,
