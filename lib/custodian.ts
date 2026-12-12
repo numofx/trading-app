@@ -24,6 +24,7 @@ const TAKE_DEADLINE_SECONDS = Duration.toSeconds("90 seconds");
 /** Withdrawals, exits and key changes: the wallet prompt and the relay. */
 const WALLET_ACTION_DEADLINE_SECONDS = Duration.toSeconds("10 minutes");
 const UNSIGNED_INTEGER_PATTERN = /^\d+$/;
+const ACCOUNT_ID_PATTERN = /^[1-9]\d*$/;
 const SIGNATURE_PATTERN = /^0x[0-9a-fA-F]{130}$/;
 const TX_HASH_PATTERN = /^0x[0-9a-fA-F]{64}$/;
 
@@ -522,16 +523,20 @@ export async function postCustodian(body: unknown): Promise<CustodianOutcome> {
   return interpretCustodianResponse(response.status, await response.json().catch(() => null));
 }
 
-/** The wallet's custodian accounts, newest first; empty when it has none or the venue's index is catching up. */
+/** The wallet's custodian accounts, newest first. Only a valid 200 with [] confirms none. */
 export async function fetchCustodianAccounts(wallet: string): Promise<string[]> {
   const response = await fetch(`/api/custodian/accounts?wallet=${getAddress(wallet)}`, {
     cache: "no-store",
   });
   if (!response.ok) {
-    return [];
+    throw new Error(`Could not read custody accounts (HTTP ${response.status}). Retry shortly.`);
   }
-  const body = (await response.json().catch(() => null)) as { accounts?: unknown } | null;
-  return Array.isArray(body?.accounts)
-    ? body.accounts.filter((id): id is string => typeof id === "string")
-    : [];
+  const body = (await response.json()) as { accounts?: unknown } | null;
+  if (
+    !Array.isArray(body?.accounts) ||
+    !body.accounts.every((id) => typeof id === "string" && ACCOUNT_ID_PATTERN.test(id))
+  ) {
+    throw new Error("The custody account list was invalid. Retry shortly.");
+  }
+  return body.accounts;
 }

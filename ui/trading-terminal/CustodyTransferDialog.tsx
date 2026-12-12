@@ -62,7 +62,13 @@ function CustodyTransferForm({
     : withdrawableUsdc(custody.accountId === null ? null : accountCashUnits);
   const parsed = parseUsdcAmount(amount);
   const error = amount === "" ? null : custodyAmountError(mode, parsed, available);
-  const canSubmit = custody.busy === null && parsed !== null && parsed > 0n && error === null;
+  const canSubmit =
+    custody.busy === null &&
+    custody.discoveryStatus !== "loading" &&
+    custody.discoveryStatus !== "unavailable" &&
+    parsed !== null &&
+    parsed > 0n &&
+    error === null;
 
   async function submit() {
     if (!canSubmit || parsed === null) {
@@ -133,6 +139,18 @@ function CustodyTransferStatus({ custody, error }: { custody: Custody; error: st
   return (
     <>
       {error ? <span className="text-[12px] text-red-400">{error}</span> : null}
+      {custody.discoveryStatus === "loading" ? (
+        <span className="text-[12px] text-panel-text-muted">Checking custody account…</span>
+      ) : null}
+      {custody.discoveryStatus === "unavailable" ? (
+        <button
+          className="cursor-pointer text-left text-[12px] text-panel-text-active hover:underline"
+          onClick={() => void custody.refresh()}
+          type="button"
+        >
+          Retry account lookup
+        </button>
+      ) : null}
       {custody.busy ? (
         <span className="text-[12px] text-panel-text-muted">Sign in wallet…</span>
       ) : null}
